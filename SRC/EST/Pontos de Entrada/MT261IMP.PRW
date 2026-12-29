@@ -37,6 +37,8 @@
 |             |             (botoes no cabecalho, via MT261CAB).       |
 |             | 29/12/2026 - Outras Acoes: DA_XTRANSF = S nas SDAs     |
 |             |             conferidas e pendentes (rateio da qtde).   |
+|             | 29/12/2026 - Outras Acoes: D3_HAWB gravado com a       |
+|             |             coluna Processo (so com processo unico).   |
 +-------------+----------------------------------------------------------+
 */
 
@@ -1307,11 +1309,31 @@ Return lRet
 
 /*/{Protheus.doc} MT261GetHAWB
 Retorna o conhecimento informado para gravacao no SD3.
+Sem processo no cabecalho (Outras Acoes), usa a coluna Processo (D3_HAWB)
+da linha em gravacao, preenchida so quando o saldo e de um unico processo.
 @type function
+@author Fernando Pessoa - TecSistem
+@since 05/10/2026
+@return character, Processo (conhecimento) para o D3_HAWB
 /*/
 User Function MT261GetHAWB()
 
-Return __cMT261HAWB
+	Local cRet As Character
+	Local nPos As Numeric
+
+	cRet := __cMT261HAWB
+	nPos := 0
+
+	// Fernando Pessoa - TecSistem - 29/12/2026
+	// A coluna Processo so existe na grade aberta pela Transf. Importacao.
+	If Empty(cRet) .And. Type("aHeader") == "A" .And. Type("aCols") == "A" .And. Type("n") == "N"
+		nPos := AScan(aHeader, {|x| ValType(x) == "A" .And. AllTrim(x[2]) == "D3_HAWB"})
+		If nPos > 0 .And. n > 0 .And. n <= Len(aCols)
+			cRet := AllTrim(cValToChar(aCols[n, nPos]))
+		EndIf
+	EndIf
+
+Return cRet
 
 //-------------------------------------------------------------------
 Static Function MT261TelaOk()
