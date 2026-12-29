@@ -28,6 +28,12 @@
 |             |             reordenacao apos o GetDados (timer).       |
 |             | 30/10/2026 - Endereco destino vazio nao bloqueia       |
 |             |             a navegacao (valid + LinhaOK SALDOLOCLZ).  |
+|             | 29/12/2026 - Via conferencia: grade na ordem da grid   |
+|             |             da conferencia e produto + lote somados    |
+|             |             numa unica linha. Coluna Processo         |
+|             |             (D3_HAWB) nas duas entradas; em Outras     |
+|             |             Acoes so quando o saldo e de um processo.  |
+|             |             Outras Acoes: Ordenar Produto / Processo.  |
 +-------------+----------------------------------------------------------+
 */
 
@@ -185,6 +191,10 @@ User Function MT261Rec(aItens, cHawb)
 		__lMT261NF := .F.
 	Else
 		__lMT261NF := .T.
+		// Fernando Pessoa - TecSistem - 29/12/2026
+		// Produto + lote iguais (mesmo processo) viram uma unica linha,
+		// antes de validar saldo e quantidade ja transferida.
+		aItens := MT261Soma(aItens)
 		// Fernando Pessoa - TecSistem - 16/10/2026
 		// Barra "Processando" na classificacao (saldo, conferencia, ja transferido).
 		aSep := {}
@@ -364,11 +374,15 @@ Static Function MT261SbfOA()
 	Local lNaoConf As Logical
 	Local lTemConf As Logical
 	Local cItem As Character
+	Local cProc As Character
+	Local aProcs As Array
 
 	aOk := {}
 	aRej := {}
 	aSbf := {}
 	aSda := {}
+	cProc := ""
+	aProcs := {}
 	nI := 0
 	nJ := 0
 	nSaldo := 0
@@ -402,6 +416,8 @@ Static Function MT261SbfOA()
 		lTemConf := .F.
 		cDoc := ""
 		cItem := ""
+		cProc := ""
+		aProcs := {}
 
 		For nJ := 1 To Len(aSda)
 			If aSda[nJ, 1] != cProd
@@ -419,6 +435,13 @@ Static Function MT261SbfOA()
 				If Len(aSda[nJ]) >= 5 .And. Empty(cItem)
 					cItem := aSda[nJ, 5]
 				EndIf
+				// Fernando Pessoa - TecSistem - 29/12/2026
+				// Processos com saldo ainda nao transferido (DA_XTRANSF <> S).
+				If Len(aSda[nJ]) >= 7 .And. !aSda[nJ, 7] .And. !Empty(aSda[nJ, 6])
+					If AScan(aProcs, {|x| x == aSda[nJ, 6]}) == 0
+						AAdd(aProcs, aSda[nJ, 6])
+					EndIf
+				EndIf
 			Else
 				lNaoConf := .T.
 			EndIf
@@ -431,8 +454,14 @@ Static Function MT261SbfOA()
 		cDesc := AllTrim(Posicione("SB1", 1, xFilial("SB1") + cProd, "B1_DESC"))
 		cUM := AllTrim(Posicione("SB1", 1, xFilial("SB1") + cProd, "B1_UM"))
 
+		// Fernando Pessoa - TecSistem - 29/12/2026
+		// Processo so quando o saldo for de um unico processo; varios = em branco.
+		If Len(aProcs) == 1
+			cProc := aProcs[1]
+		EndIf
+
 		If lTemConf
-			aAdd(aOk, {cProd, cDesc, cUM, cLote, CtoD(""), nSaldo, .T., .F., cDoc, .F., cItem})
+			aAdd(aOk, {cProd, cDesc, cUM, cLote, CtoD(""), nSaldo, .T., .F., cDoc, .F., cItem, cProc})
 		EndIf
 		If lNaoConf
 			aAdd(aRej, {cProd, cDesc, nSaldo, cLote, "Produto nao conferido", cItem})
@@ -498,19 +527,36 @@ Static Function MT261GetSda()
 	Local cQuery As Character
 	Local lTemConf As Logical
 	Local uConf As Variant
+	Local lTemHawb As Logical
+	Local lTemTrf As Logical
+	Local cHawb As Character
+	Local lTransf As Logical
 
 	aRet := {}
 	cAlias := GetNextAlias()
 	cQuery := ""
 	lTemConf := .F.
 	uConf := Nil
+	lTemHawb := .F.
+	lTemTrf := .F.
+	cHawb := ""
+	lTransf := .F.
 
 	DbSelectArea("SDA")
 	lTemConf := (SDA->(FieldPos("DA_XCONF")) > 0)
+	lTemHawb := (SDA->(FieldPos("DA_XHAWB")) > 0)
+	lTemTrf := (SDA->(FieldPos("DA_XTRANSF")) > 0)
 
 	cQuery := " SELECT SDA.DA_PRODUTO, SDA.DA_LOTECTL, SDA.DA_DOC "
 	If lTemConf
 		cQuery += ", SDA.DA_XCONF "
+	EndIf
+	// Fernando Pessoa - TecSistem - 29/12/2026 - Processo para a coluna da grade
+	If lTemHawb
+		cQuery += ", SDA.DA_XHAWB "
+	EndIf
+	If lTemTrf
+		cQuery += ", SDA.DA_XTRANSF "
 	EndIf
 	If SDA->(FieldPos("DA_NUMSEQ")) > 0
 		cQuery += ", ( SELECT MIN(D1.D1_ITEM) FROM " + RetSqlName("SD1") + " D1 "
@@ -548,12 +594,22 @@ Static Function MT261GetSda()
 		If lTemConf .And. (cAlias)->(FieldPos("DA_XCONF")) > 0
 			uConf := MT261EhConf((cAlias)->DA_XCONF)
 		EndIf
+		cHawb := ""
+		If lTemHawb
+			cHawb := AllTrim(cValToChar((cAlias)->DA_XHAWB))
+		EndIf
+		lTransf := .F.
+		If lTemTrf
+			lTransf := MT261EhConf((cAlias)->DA_XTRANSF)
+		EndIf
 		aAdd(aRet, {;
 			AllTrim((cAlias)->DA_PRODUTO),;
 			AllTrim((cAlias)->DA_LOTECTL),;
 			AllTrim((cAlias)->DA_DOC),;
 			uConf,;
-			Iif((cAlias)->(FieldPos("D1_ITEM")) > 0, AllTrim(cValToChar((cAlias)->D1_ITEM)), "");
+			Iif((cAlias)->(FieldPos("D1_ITEM")) > 0, AllTrim(cValToChar((cAlias)->D1_ITEM)), ""),;
+			cHawb,;
+			lTransf;
 			})
 		(cAlias)->(DbSkip())
 	EndDo
@@ -584,6 +640,9 @@ User Function M261BCHOI()
 	// Sem botao na MATA261. A carga so ocorre quando vem do enderecamento.
 	If __lMT261Load .And. Type("aHeader") == "A" .And. Len(aHeader) > 0
 		If __lMT261FromRec
+			// Fernando Pessoa - TecSistem - 29/12/2026
+			// Coluna Processo antes de montar o aCols.
+			MT261AddHawb()
 			MT261LoadRec()
 		EndIf
 		// Fernando Pessoa - TecSistem - 23/10/2026
@@ -591,6 +650,13 @@ User Function M261BCHOI()
 		U_MT261AjF3()
 		__lMT261Load := .F.
 		__lMT261FromRec := .F.
+	EndIf
+
+	// Fernando Pessoa - TecSistem - 29/12/2026
+	// Outras Acoes: opcoes de ordenacao da grade.
+	If __lMT261FromOA
+		AAdd(aButtons, {"BITMAP", {|| MT261OrdGrd("P")}, "Ordenar Produto"})
+		AAdd(aButtons, {"BITMAP", {|| MT261OrdGrd("H")}, "Ordenar Processo"})
 	EndIf
 
 Return aButtons
@@ -1413,10 +1479,12 @@ Static Function MT261LoadRec()
 	Local cMotivo As Character
 	Local cChave As Character
 	Local cItemNf As Character
+	Local cProc As Character
 
 	aOrdena := {}
 	aRejeit := {}
 	aLinha := {}
+	cProc := ""
 	nI := 0
 	nSaldo := 0
 	nQtd := 0
@@ -1457,12 +1525,23 @@ Static Function MT261LoadRec()
 			If Len(__aMT261Itens[nI]) >= 11
 				cItemNf := AllTrim(cValToChar(__aMT261Itens[nI, 11]))
 			EndIf
-			aLinha := MT261BuildRow(cProd, cDesc, cUM, cLote, dValid, nQtd, cItemNf)
+			// Fernando Pessoa - TecSistem - 29/12/2026
+			// Processo da linha (Outras Acoes) ou o da conferencia.
+			cProc := ""
+			If Len(__aMT261Itens[nI]) >= 12 .And. ValType(__aMT261Itens[nI, 12]) == "C"
+				cProc := AllTrim(__aMT261Itens[nI, 12])
+			EndIf
+			If Empty(cProc) .And. __lMT261NF
+				cProc := AllTrim(__cMT261HAWB)
+			EndIf
+			aLinha := MT261BuildRow(cProd, cDesc, cUM, cLote, dValid, nQtd, cItemNf, cProc)
 			If Len(aLinha) > 0
+				// Fernando Pessoa - TecSistem - 29/12/2026
+				// Conferencia: mesma ordem da grid da conferencia.
 				If __lMT261NF
-					cChave := PadR(cItemNf, 4) + StrZero(nI, 8)
+					cChave := StrZero(nI, 8)
 				Else
-					cChave := Upper(AllTrim(cProd))
+					cChave := PadR(Upper(AllTrim(cProd)), 30) + StrZero(nI, 8)
 				EndIf
 				aAdd(aOrdena, {cChave, aClone(aLinha)})
 			EndIf
@@ -1478,7 +1557,7 @@ Static Function MT261LoadRec()
 	EndIf
 
 	// Fernando Pessoa - TecSistem - 30/10/2026
-	// Outras Acoes: produto. Conferencia: Item NF + sequencia da grade.
+	// Outras Acoes: produto. Conferencia: ordem da grid da conferencia (29/12/2026).
 	aOrdena := aSort(aOrdena,,, {|x, y| x[1] < y[1]})
 
 	aCols := {}
@@ -1911,7 +1990,7 @@ Static Function MT261LinhaVazia()
 
 Return aRow
 
-Static Function MT261BuildRow(cProd, cDesc, cUM, cLote, dValid, nQuant, cItemNf)
+Static Function MT261BuildRow(cProd, cDesc, cUM, cLote, dValid, nQuant, cItemNf, cProc)
 
 	Local aRow As Array
 	Local nCol As Numeric
@@ -1938,6 +2017,9 @@ Static Function MT261BuildRow(cProd, cDesc, cUM, cLote, dValid, nQuant, cItemNf)
 	nQtdDest := 0
 	If ValType(cItemNf) != "C"
 		cItemNf := ""
+	EndIf
+	If ValType(cProc) != "C"
+		cProc := ""
 	EndIf
 
 	If Type("aHeader") != "A" .Or. Len(aHeader) == 0
@@ -1974,6 +2056,10 @@ Static Function MT261BuildRow(cProd, cDesc, cUM, cLote, dValid, nQuant, cItemNf)
 		Do Case
 			Case cCampo == "_XITEM" .Or. cCampo == "D1_ITEM" .Or. cCampo == "D3_ITEMGRD"
 				aRow[nCol] := MT261FmtItem(cItemNf, nCol)
+
+			// Fernando Pessoa - TecSistem - 29/12/2026 - Coluna Processo
+			Case cCampo == "D3_HAWB"
+				aRow[nCol] := PadR(cProc, MT261TamHeader(nCol, 1))
 
 			Case cCampo == "D3_COD" .And. lOrig
 				aRow[nCol] := PadR(cProd, MT261TamSX3("D3_COD", 15))
@@ -2360,13 +2446,17 @@ Fernando Pessoa - TecSistem - 16/10/2026
 Static Function MT261GravaSDA(cProd, cLote)
 
 	Local nI As Numeric
+	Local nD As Numeric
 	Local cDoc As Character
 	Local aVistos As Array
+	Local aDocs As Array
 	Local cChave As Character
 
 	nI := 0
+	nD := 0
 	cDoc := ""
 	aVistos := {}
+	aDocs := {}
 	cChave := ""
 
 	For nI := 1 To Len(__aMT261Itens)
@@ -2376,16 +2466,25 @@ Static Function MT261GravaSDA(cProd, cLote)
 		If AllTrim(cValToChar(__aMT261Itens[nI, 4])) != cLote
 			Loop
 		EndIf
-		cDoc := ""
-		If Len(__aMT261Itens[nI]) >= 9
-			cDoc := AllTrim(cValToChar(__aMT261Itens[nI, 9]))
+		// Fernando Pessoa - TecSistem - 29/12/2026
+		// Linha somada: atualiza todas as notas que entraram na soma.
+		aDocs := {}
+		If Len(__aMT261Itens[nI]) >= 13 .And. ValType(__aMT261Itens[nI, 13]) == "A" .And. Len(__aMT261Itens[nI, 13]) > 0
+			aDocs := __aMT261Itens[nI, 13]
+		ElseIf Len(__aMT261Itens[nI]) >= 9
+			aDocs := {AllTrim(cValToChar(__aMT261Itens[nI, 9]))}
+		Else
+			aDocs := {""}
 		EndIf
-		cChave := cProd + "|" + cLote + "|" + cDoc
-		If AScan(aVistos, cChave) > 0
-			Loop
-		EndIf
-		AAdd(aVistos, cChave)
-		MT261UpdSDA(cProd, cLote, cDoc)
+		For nD := 1 To Len(aDocs)
+			cDoc := AllTrim(cValToChar(aDocs[nD]))
+			cChave := cProd + "|" + cLote + "|" + cDoc
+			If AScan(aVistos, {|x| x == cChave}) > 0
+				Loop
+			EndIf
+			AAdd(aVistos, cChave)
+			MT261UpdSDA(cProd, cLote, cDoc)
+		Next nD
 	Next nI
 
 Return Nil
@@ -2602,6 +2701,224 @@ User Function MT261AjF3()
 	If nRec > 0
 		DbSelectArea("SDA")
 		SDA->(DbGoTo(nRec))
+	EndIf
+
+Return Nil
+
+/*/{Protheus.doc} MT261Soma
+Soma numa unica linha os itens da conferencia com o mesmo produto + lote
+(a conferencia ja e filtrada pelo processo). Mantem a ordem da primeira
+ocorrencia de cada produto + lote, o Item NF e o documento da primeira linha,
+e guarda na posicao 13 todos os documentos somados (para o DA_XTRANSF).
+Itens conferidos e nao conferidos nao se misturam.
+@type Static Function
+@author Fernando Pessoa - TecSistem
+@since 29/12/2026
+@param aItens, array, itens montados pelo CVENDMNT (CVRecAbreTransf)
+@return array, itens somados por produto + lote
+/*/
+Static Function MT261Soma(aItens)
+
+	Local aRet As Array
+	Local aChaves As Array
+	Local aItem As Array
+	Local nI As Numeric
+	Local nPos As Numeric
+	Local nQtd As Numeric
+	Local nQtdAtu As Numeric
+	Local cChave As Character
+	Local cConf As Character
+	Local cDoc As Character
+
+	aRet := {}
+	aChaves := {}
+	aItem := {}
+	nI := 0
+	nPos := 0
+	nQtd := 0
+	nQtdAtu := 0
+	cChave := ""
+	cConf := ""
+	cDoc := ""
+
+	For nI := 1 To Len(aItens)
+
+		aItem := aClone(aItens[nI])
+		If Len(aItem) < 13
+			ASize(aItem, 13)
+		EndIf
+
+		nQtd := aItem[6]
+		If ValType(nQtd) != "N"
+			nQtd := Val(cValToChar(nQtd))
+		EndIf
+
+		cConf := "N"
+		If ValType(aItem[7]) == "L" .And. aItem[7]
+			cConf := "S"
+		EndIf
+
+		cDoc := ""
+		If ValType(aItem[9]) == "C"
+			cDoc := AllTrim(aItem[9])
+		EndIf
+
+		cChave := Upper(AllTrim(cValToChar(aItem[1]))) + "|" + Upper(AllTrim(cValToChar(aItem[4]))) + "|" + cConf
+		nPos := AScan(aChaves, {|x| x == cChave})
+
+		If nPos == 0
+			aItem[6] := nQtd
+			aItem[13] := {}
+			If !Empty(cDoc)
+				AAdd(aItem[13], cDoc)
+			EndIf
+			AAdd(aRet, aItem)
+			AAdd(aChaves, cChave)
+		Else
+			nQtdAtu := aRet[nPos, 6]
+			aRet[nPos, 6] := nQtdAtu + nQtd
+			If !Empty(cDoc) .And. AScan(aRet[nPos, 13], {|x| x == cDoc}) == 0
+				AAdd(aRet[nPos, 13], cDoc)
+			EndIf
+		EndIf
+
+	Next nI
+
+Return aRet
+
+/*/{Protheus.doc} MT261AddHawb
+Inclui a coluna Processo (D3_HAWB) na grade da transferencia, antes das
+colunas de controle (ALI_WT / REC_WT). Coluna apenas informativa: a
+MSGetDados da MATA261 so permite editar D3_QUANT e D3_QTSEGUM.
+@type Static Function
+@author Fernando Pessoa - TecSistem
+@since 29/12/2026
+@return Nil
+/*/
+Static Function MT261AddHawb()
+
+	Local aCol As Array
+	Local nIns As Numeric
+	Local nTam As Numeric
+	Local cUsado As Character
+
+	aCol := {}
+	nIns := 0
+	nTam := 0
+	cUsado := ""
+
+	If Type("aHeader") != "A" .Or. Len(aHeader) == 0
+		Return Nil
+	EndIf
+
+	DbSelectArea("SD3")
+	If SD3->(FieldPos("D3_HAWB")) <= 0
+		Return Nil
+	EndIf
+
+	If AScan(aHeader, {|x| Upper(AllTrim(cValToChar(x[2]))) == "D3_HAWB"}) > 0
+		Return Nil
+	EndIf
+
+	nTam := MT261TamSX3("D3_HAWB", 20)
+	If Len(aHeader[1]) >= 7 .And. ValType(aHeader[1][7]) == "C"
+		cUsado := aHeader[1][7]
+	EndIf
+
+	aCol := {"Processo", "D3_HAWB", "@!", nTam, 0, "", cUsado, "C", "SD3", ""}
+	If Len(aHeader[1]) > Len(aCol)
+		ASize(aCol, Len(aHeader[1]))
+	EndIf
+
+	nIns := AScan(aHeader, {|x| "_ALI_WT" $ Upper(cValToChar(x[2])) .Or. "_REC_WT" $ Upper(cValToChar(x[2]))})
+
+	If nIns > 0
+		AAdd(aHeader, Nil)
+		AIns(aHeader, nIns)
+		aHeader[nIns] := aCol
+	Else
+		AAdd(aHeader, aCol)
+	EndIf
+
+Return Nil
+
+/*/{Protheus.doc} MT261OrdGrd
+Ordena a grade da transferencia (Outras Acoes) por produto ou por processo.
+Linhas sem processo (saldo de mais de um processo) ficam no inicio na
+ordenacao por processo.
+@type Static Function
+@author Fernando Pessoa - TecSistem
+@since 29/12/2026
+@param cTipo, character, "P" = produto + lote; "H" = processo + produto + lote
+@return Nil
+/*/
+Static Function MT261OrdGrd(cTipo)
+
+	Local aOrd As Array
+	Local nI As Numeric
+	Local nPosProd As Numeric
+	Local nPosLote As Numeric
+	Local nPosHawb As Numeric
+	Local cChave As Character
+	Local cLote As Character
+	Local oGrid As Object
+
+	aOrd := {}
+	oGrid := Nil
+	nI := 0
+	nPosProd := 0
+	nPosLote := 0
+	nPosHawb := 0
+	cChave := ""
+	cLote := ""
+
+	If Type("aHeader") != "A" .Or. Type("aCols") != "A" .Or. Len(aCols) <= 1
+		Return Nil
+	EndIf
+
+	nPosProd := MT261PosCampo("D3_COD", .F.)
+	nPosLote := MT261PosCampo("D3_LOTECTL", .F.)
+	nPosHawb := AScan(aHeader, {|x| Upper(AllTrim(cValToChar(x[2]))) == "D3_HAWB"})
+
+	If nPosProd <= 0
+		Return Nil
+	EndIf
+	If cTipo == "H" .And. nPosHawb <= 0
+		FWAlertInfo("Coluna Processo nao disponivel na grade.", "Transferencia")
+		Return Nil
+	EndIf
+
+	For nI := 1 To Len(aCols)
+		cLote := ""
+		If nPosLote > 0
+			cLote := Upper(AllTrim(cValToChar(aCols[nI, nPosLote])))
+		EndIf
+		cChave := PadR(Upper(AllTrim(cValToChar(aCols[nI, nPosProd]))), 30) + PadR(cLote, 30)
+		If cTipo == "H"
+			cChave := PadR(Upper(AllTrim(cValToChar(aCols[nI, nPosHawb]))), 30) + cChave
+		EndIf
+		AAdd(aOrd, {cChave + StrZero(nI, 8), aCols[nI]})
+	Next nI
+
+	ASort(aOrd,,, {|x, y| x[1] < y[1]})
+
+	For nI := 1 To Len(aOrd)
+		aCols[nI] := aOrd[nI, 2]
+	Next nI
+
+	If Type("n") == "N"
+		n := 1
+	EndIf
+
+	// Mesmo redesenho da reordenacao automatica (MT261Reord).
+	oGrid := MT261FndGd(__oMT261Dlg)
+	If ValType(oGrid) != "O"
+		oGrid := MT261FndGI()
+	EndIf
+	If ValType(oGrid) == "O"
+		MT261Aplica(oGrid)
+	Else
+		MT261RefreshGrid()
 	EndIf
 
 Return Nil
