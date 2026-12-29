@@ -35,6 +35,8 @@
 |             |             Acoes so quando o saldo e de um processo.  |
 |             |             Outras Acoes: Ordenar Produto / Processo   |
 |             |             (botoes no cabecalho, via MT261CAB).       |
+|             | 29/12/2026 - Outras Acoes: DA_XTRANSF = S nas SDAs     |
+|             |             conferidas e pendentes (rateio da qtde).   |
 +-------------+----------------------------------------------------------+
 */
 
@@ -381,8 +383,10 @@ Static Function MT261SbfOA()
 	Local cItem As Character
 	Local cProc As Character
 	Local aProcs As Array
+	Local aDocsP As Array
 
 	aOk := {}
+	aDocsP := {}
 	aRej := {}
 	aSbf := {}
 	aSda := {}
@@ -423,6 +427,7 @@ Static Function MT261SbfOA()
 		cItem := ""
 		cProc := ""
 		aProcs := {}
+		aDocsP := {}
 
 		For nJ := 1 To Len(aSda)
 			If aSda[nJ, 1] != cProd
@@ -447,6 +452,14 @@ Static Function MT261SbfOA()
 						AAdd(aProcs, aSda[nJ, 6])
 					EndIf
 				EndIf
+				// Fernando Pessoa - TecSistem - 29/12/2026
+				// Documentos conferidos e ainda nao transferidos: sao estes que
+				// recebem DA_XTRANSF = S na gravacao (rateio da quantidade).
+				If Len(aSda[nJ]) >= 7 .And. !aSda[nJ, 7] .And. !Empty(aSda[nJ, 3])
+					If AScan(aDocsP, {|x| x == aSda[nJ, 3]}) == 0
+						AAdd(aDocsP, aSda[nJ, 3])
+					EndIf
+				EndIf
 			Else
 				lNaoConf := .T.
 			EndIf
@@ -466,7 +479,7 @@ Static Function MT261SbfOA()
 		EndIf
 
 		If lTemConf
-			aAdd(aOk, {cProd, cDesc, cUM, cLote, CtoD(""), nSaldo, .T., .F., cDoc, .F., cItem, cProc})
+			aAdd(aOk, {cProd, cDesc, cUM, cLote, CtoD(""), nSaldo, .T., .F., cDoc, .F., cItem, cProc, aClone(aDocsP)})
 		EndIf
 		If lNaoConf
 			aAdd(aRej, {cProd, cDesc, nSaldo, cLote, "Produto nao conferido", cItem})
@@ -2491,6 +2504,13 @@ Static Function MT261GravaSDA(cProd, cLote)
 		Else
 			aDocs := {""}
 		EndIf
+		// Fernando Pessoa - TecSistem - 29/12/2026
+		// Outras Acoes (sem processo): rateia a quantidade entre as SDAs
+		// conferidas e pendentes, da mais antiga para a mais nova.
+		If Empty(AllTrim(__cMT261HAWB))
+			MT261UpdOA(cProd, cLote, aDocs)
+			Loop
+		EndIf
 		For nD := 1 To Len(aDocs)
 			cDoc := AllTrim(cValToChar(aDocs[nD]))
 			cChave := cProd + "|" + cLote + "|" + cDoc
@@ -2501,6 +2521,110 @@ Static Function MT261GravaSDA(cProd, cLote)
 			MT261UpdSDA(cProd, cLote, cDoc)
 		Next nD
 	Next nI
+
+Return Nil
+
+/*/{Protheus.doc} MT261UpdOA
+Outras Acoes: rateia a quantidade do movimento de origem (SD3 posicionado)
+entre as SDAs conferidas e pendentes do produto + lote, da mais antiga para
+a mais nova. Cada SDA so recebe DA_XTRANSF = S quando a quantidade dela
+estiver toda coberta.
+@type function
+@author Fernando Pessoa - TecSistem
+@since 29/12/2026
+@param cProd, character, Produto
+@param cLote, character, Lote
+@param aDocs, array, Documentos (DA_DOC) conferidos e pendentes
+@return nil
+/*/
+Static Function MT261UpdOA(cProd, cLote, aDocs)
+
+	Local cAlias As Character
+	Local cQuery As Character
+	Local cIn As Character
+	Local aArea As Array
+	Local nD As Numeric
+	Local nRec As Numeric
+	Local nNeed As Numeric
+	Local nResto As Numeric
+	Local lQtdRec As Logical
+
+	cAlias := GetNextAlias()
+	cQuery := ""
+	cIn := ""
+	aArea := FWGetArea()
+	nD := 0
+	nRec := 0
+	nNeed := 0
+	nResto := 0
+	lQtdRec := .F.
+	cProd := StrTran(AllTrim(cProd), "'", "")
+	cLote := StrTran(AllTrim(cLote), "'", "")
+
+	If Select("SD3") > 0 .And. AllTrim(SD3->D3_COD) == cProd .And. AllTrim(SD3->D3_LOTECTL) == cLote
+		nResto := SD3->D3_QUANT
+	EndIf
+
+	For nD := 1 To Len(aDocs)
+		If !Empty(AllTrim(cValToChar(aDocs[nD])))
+			If !Empty(cIn)
+				cIn += ","
+			EndIf
+			cIn += "'" + StrTran(AllTrim(cValToChar(aDocs[nD])), "'", "") + "'"
+		EndIf
+	Next nD
+
+	If nResto <= 0 .Or. Empty(cIn)
+		FWRestArea(aArea)
+		Return Nil
+	EndIf
+
+	cQuery := " SELECT SDA.R_E_C_N_O_ AS RECNO "
+	cQuery += " FROM " + RetSqlName("SDA") + " SDA "
+	cQuery += " WHERE SDA.D_E_L_E_T_ = ' ' "
+	cQuery += " AND SDA.DA_FILIAL = '" + xFilial("SDA") + "' "
+	cQuery += " AND RTRIM(SDA.DA_PRODUTO) = '" + cProd + "' "
+	cQuery += " AND RTRIM(SDA.DA_LOTECTL) = '" + cLote + "' "
+	cQuery += " AND RTRIM(SDA.DA_DOC) IN (" + cIn + ") "
+	cQuery += " AND RTRIM(SDA.DA_XTRANSF) <> 'S' "
+	cQuery += " ORDER BY SDA.DA_DATA, SDA.DA_DOC, SDA.R_E_C_N_O_ "
+
+	If Select(cAlias) > 0
+		(cAlias)->(DbCloseArea())
+	EndIf
+
+	MPSysOpenQuery(cQuery, cAlias)
+
+	DbSelectArea("SDA")
+	lQtdRec := (SDA->(FieldPos("DA_XQTDREC")) > 0)
+	While !(cAlias)->(Eof()) .And. nResto > 0
+		nRec := (cAlias)->RECNO
+		If nRec > 0
+			SDA->(DbGoTo(nRec))
+			If SDA->(Recno()) == nRec .And. !SDA->(Eof())
+				nNeed := 0
+				If lQtdRec
+					nNeed := SDA->DA_XQTDREC
+				EndIf
+				If nNeed <= 0
+					nNeed := SDA->DA_QTDORI
+				EndIf
+				If nNeed > 0 .And. nResto >= nNeed
+					RecLock("SDA", .F.)
+					SDA->DA_XTRANSF := "S"
+					SDA->(MsUnlock())
+					nResto -= nNeed
+				Else
+					// Transferencia parcial: para no primeiro que nao fecha.
+					nResto := 0
+				EndIf
+			EndIf
+		EndIf
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+	FWRestArea(aArea)
 
 Return Nil
 
