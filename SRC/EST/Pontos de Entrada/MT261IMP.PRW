@@ -222,6 +222,10 @@ User Function MT261Rec(aItens, cHawb)
 	// Fernando Pessoa - TecSistem - 15/10/2026
 	// Mesmas Private da Function Mata261 (mata261.prx).
 	// lAutoma261 .F. abre a tela. A carga da grid fica no M261BCHOI.
+	// Fernando Pessoa - TecSistem - 29/12/2026
+	// Copia em Private: a Static __lMT261FromOA chega desligada no MT261CAB
+	// (DEV03), embora a pilha ainda esteja dentro desta funcao.
+	Private l261XOA    := __lMT261FromOA
 	Private cCadastro  := "Transferencia Multipla"
 	Private lMA261D3   := ExistBlock("MA261D3")
 	Private lMA261Cpo  := ExistBlock("MA261CPO")
@@ -788,9 +792,11 @@ User Function MT261CAB()
 
 	Local oPanel As Object
 	Local oWnd As Object
+	Local lOA As Logical
 
 	oPanel := Nil
 	oWnd := Nil
+	lOA := .F.
 
 	If ValType(ParamIXB) == "A" .And. Len(ParamIXB) >= 1 .And. ValType(ParamIXB[1]) == "O"
 		oPanel := ParamIXB[1]
@@ -803,7 +809,11 @@ User Function MT261CAB()
 
 	// Fernando Pessoa - TecSistem - 29/12/2026
 	// Transferir Saldos do AC-0: botoes de ordenacao no cabecalho.
-	If __lMT261FromOA .And. ValType(oPanel) == "O"
+	lOA := __lMT261FromOA
+	If !lOA .And. Type("l261XOA") == "L"
+		lOA := l261XOA
+	EndIf
+	If lOA .And. ValType(oPanel) == "O"
 		MT261BtnOrd(oPanel)
 	EndIf
 
