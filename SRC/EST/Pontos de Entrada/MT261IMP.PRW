@@ -33,7 +33,8 @@
 |             |             numa unica linha. Coluna Processo         |
 |             |             (D3_HAWB) nas duas entradas; em Outras     |
 |             |             Acoes so quando o saldo e de um processo.  |
-|             |             Outras Acoes: Ordenar Produto / Processo.  |
+|             |             Outras Acoes: Ordenar Produto / Processo   |
+|             |             (botoes no cabecalho, via MT261CAB).       |
 +-------------+----------------------------------------------------------+
 */
 
@@ -653,11 +654,9 @@ User Function M261BCHOI()
 	EndIf
 
 	// Fernando Pessoa - TecSistem - 29/12/2026
-	// Outras Acoes: opcoes de ordenacao da grade.
-	If __lMT261FromOA
-		AAdd(aButtons, {"BITMAP", {|| MT261OrdGrd("P")}, "Ordenar Produto"})
-		AAdd(aButtons, {"BITMAP", {|| MT261OrdGrd("H")}, "Ordenar Processo"})
-	EndIf
+	// Os botoes de ordenacao (Outras Acoes do enderecamento) ficam no
+	// cabecalho da tela (MT261CAB / MT261BtnOrd): o menu Outras Acoes da
+	// MATA261 nao exibe os botoes retornados por este ponto de entrada.
 
 Return aButtons
 
@@ -800,6 +799,12 @@ User Function MT261CAB()
 		RECOVER
 			oWnd := Nil
 		END SEQUENCE
+	EndIf
+
+	// Fernando Pessoa - TecSistem - 29/12/2026
+	// Transferir Saldos do AC-0: botoes de ordenacao no cabecalho.
+	If __lMT261FromOA .And. ValType(oPanel) == "O"
+		MT261BtnOrd(oPanel)
 	EndIf
 
 	If ValType(oWnd) != "O"
@@ -2839,6 +2844,32 @@ Static Function MT261AddHawb()
 	Else
 		AAdd(aHeader, aCol)
 	EndIf
+
+Return Nil
+
+/*/{Protheus.doc} MT261BtnOrd
+Cria os botoes "Ordenar Produto" e "Ordenar Processo" no painel do
+cabecalho da MATA261, ao lado de Numero Documento / Emissao.
+@type Static Function
+@author Fernando Pessoa - TecSistem
+@since 29/12/2026
+@param oPanel, object, painel do cabecalho recebido no MT261CAB
+@return Nil
+/*/
+Static Function MT261BtnOrd(oPanel)
+
+	Local oBtnProd As Object
+	Local oBtnProc As Object
+
+	oBtnProd := Nil
+	oBtnProc := Nil
+
+	If ValType(oPanel) != "O"
+		Return Nil
+	EndIf
+
+	oBtnProd := TButton():New(000, 205, "Ordenar Produto", oPanel, {|| MT261OrdGrd("P")}, 060, 010,,,.F.,.T.,.F.,,.F.,,,.F.)
+	oBtnProc := TButton():New(000, 270, "Ordenar Processo", oPanel, {|| MT261OrdGrd("H")}, 060, 010,,,.F.,.T.,.F.,,.F.,,,.F.)
 
 Return Nil
 
