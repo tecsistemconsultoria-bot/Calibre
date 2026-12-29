@@ -1,0 +1,642 @@
+#include "protheus.ch"
+#include "msobject.ch"
+#include "totvs.framework.treports.integratedprovider.th"
+
+namespace custom.oms.orcamentovenda.integratedprovider
+
+@totvsFrameworkTReportsIntegratedProvider(active=.T., team="SIGAFAT", tables="SUA", name="Orçamento Venda", country="ALL", initialRelease="12.1.2310")
+
+
+
+
+/*/{Protheus.doc} Class orcamentovendaTReportsBusinessObject
+    Classe para criação do Objeto de Negócio da orcamentovenda para SmartView(Calibre)
+@type  Class
+@author Diego Peruzzo
+@since 05/01/2025
+/*/
+class orcamentovendaTReportsBusinessObject from totvs.framework.treports.integratedprovider.IntegratedProvider
+	public method new() as object
+	public method getData() as object
+	public method getSchema() as object
+
+	protected data aFields as array
+	protected data aStruct as array
+
+endclass
+
+
+method new() class orcamentovendaTReportsBusinessObject
+	_Super:new()
+	self:appendArea("Calibre - Orçamento de Vendas")
+	self:setDisplayName("Orçamento de Vendas v1.00")
+	self:setDescription("Relatório Orçamento de Vendas para a Calibre")
+return self
+
+
+
+method getData(nPage as numeric, oFilter as object) as object class orcamentovendaTReportsBusinessObject
+	Local cNumero as character
+	Local cOrigem  as character
+
+	Local aCli	  	:= {}
+	Local cPrzPgto	:= ""
+	Local aVend		:= {}
+	Local cTipoCli	:= ""
+	Local cPrzEmb 	:= ""
+	Local aSldProd 	:= {}
+	Local nPosSlProd:= 0
+
+	Local nItem		:= 0
+	Local nMoeda	:= 0
+
+	Local lProspect := .F.
+
+	Local cMsgAnu1 := ""
+	Local cMsgAnu2 := ""
+	Local cMsgAnu3 := ""
+
+	Local nAliqIpi	:= 0
+	Local nPerIcm 	:= 0
+	Local nValFrete	:= 0
+
+	jParams := oFilter:getParameters() //metodo para retorno do json dos parâmetros
+	cOrigem := AllTrim(jParams['Origem'][1])
+	cNumero := AllTrim(jParams['Numero'][1])
+	cFilORC := AllTrim(jParams['Filial'][1])
+
+	IF cOrigem == "TMK"
+		SUA->(DbSetOrder(1))
+		SUA->(MsSeek(cFilORC + cNumero ))
+
+		nMoeda	:= SUA->UA_MOEDA
+		lProspect := SUA->UA_PROSPEC
+		cTipoCli := SUA->UA_TIPOCLI
+		nValFrete := SUA->UA_FRETE
+
+		IF !lProspect
+			SA1->(DbSetOrder(1))
+			SA1->(MsSeek(xFilial("SA1")+SUA->(UA_CLIENTE+UA_LOJA) ))
+
+			aADD(aCli,Alltrim(SA1->A1_NOME) + " ("+Alltrim(SA1->A1_COD) + "/"+SA1->A1_LOJA+")")
+			aADD(aCli,Alltrim(SA1->A1_END))
+			aADD(aCli,Alltrim(SA1->A1_MUN) + "-"+SA1->A1_EST + " - CEP: " + Transform(SA1->A1_CEP,"@R 99999-999"))
+			aADD(aCli,FmtDocCli(SA1->A1_CGC, .T., SA1->A1_INSCR))
+			aADD(aCli,"+"+Alltrim(IIF(Empty(SA1->A1_DDI),"55",SA1->A1_DDI))+" "+Right(Alltrim(SA1->A1_DDD),2)+" "+Alltrim(SA1->A1_TEL) +" - "+  IIF(SA1->A1_CONTRIB=="1","CONTRIBUINTE DE ICMS","NÃO CONTRIBUINTE DE ICMS"))
+
+			SA3->(DbSetOrder(1))
+			IF SA3->(MsSeek(xFilial("SA3") + SA1->A1_VEND ))
+				aADD(aVend,Alltrim(Upper(SA3->A3_NOME)))
+				aADD(aVend,Alltrim(Lower(SA3->A3_EMAIL)))
+				aADD(aVend,"+55 " + Right(Alltrim(SA3->A3_DDDTEL),2) +" "+Alltrim(SA3->A3_TEL))
+			else
+				aADD(aVend,"")
+				aADD(aVend,"")
+				aADD(aVend,"")
+			endif
+
+			SA3->(DbSetOrder(1))
+			IF SA3->(MsSeek(xFilial("SA3") + SA1->A1_CRVVEN2 ))
+				aADD(aVend,Alltrim(Upper(SA3->A3_NOME)))
+				aADD(aVend,Alltrim(Lower(SA3->A3_EMAIL)))
+				aADD(aVend,"+55 " + Right(Alltrim(SA3->A3_DDDTEL),2) +" "+Alltrim(SA3->A3_TEL))
+			else
+				aADD(aVend,"")
+				aADD(aVend,"")
+				aADD(aVend,"")
+			endif
+
+
+		else
+			SUS->(DbSetOrder(1))
+			SUS->(MsSeek(xFilial("SUS")+SUA->(UA_CLIENTE+UA_LOJA) ))
+
+			aADD(aCli,Alltrim(SUS->US_NOME))
+			aADD(aCli,Alltrim(SU5->U5_CONTAT))
+			aADD(aCli,Alltrim(SU5->U5_EMAIL))
+			aADD(aCli,"+"+Alltrim(SUS->US_DDI)+" "+Right(Alltrim(SUS->US_DDD),2)+" "+Alltrim(SUS->US_TEL))
+			aADD(aCli,Alltrim(SUS->US_MUN) + "-"+SUS->US_EST)
+			aADD(aCli,FmtDocCli(SUS->US_CGC, .F., ""))
+			aADD(aCli,Alltrim(SUS->US_COD) + "/"+SUS->US_LOJA)
+
+
+			SA3->(DbSetOrder(1))
+			SA3->(MsSeek(xFilial("SA3") + SUS->US_VEND ))
+			aADD(aVend,Alltrim(SA3->A3_NOME))
+			aADD(aVend,Alltrim(SA3->A3_EMAIL))
+			aADD(aVend,"+55 "+Right(Alltrim(SA3->A3_DDDTEL),2)+" "+Alltrim(SA3->A3_TEL))
+
+			IF SUS->US_VEND3 $ "000001|C00005|"
+				aADD(aVend,"")
+				aADD(aVend,"")
+				aADD(aVend,"")
+			else
+				SA3->(DbSetOrder(1))
+				SA3->(MsSeek(xFilial("SA3") + SUS->US_VEND3 ))
+				aADD(aVend,Alltrim(SA3->A3_NOME))
+				aADD(aVend,Alltrim(SA3->A3_EMAIL))
+				aADD(aVend,"+55 "+Right(Alltrim(SA3->A3_DDDTEL),2)+" "+Alltrim(SA3->A3_TEL))
+			endif
+
+			cTipoCli := SUS->US_TIPO
+		endif
+
+		SE4->(DbSetOrder(1))
+		SE4->(MsSeek(xFilial("SE4") + SUA->UA_CONDPG ))
+		cPrzPgto := SE4->E4_DESCRI
+
+		nItem := 0
+
+		SUB->(DbSetOrder(1))
+		SUB->(MsSeek(xFilial("SUB") + SUA->UA_NUM ))
+		While !SUB->(Eof()) .and. SUB->(UB_FILIAL+UB_NUM) == xFilial("SUB") + SUA->UA_NUM
+
+			cPrzEmb := ""
+
+			SB1->(DbSetOrder(1))
+			SB1->(MsSeek(xFilial("SB1") + SUB->UB_PRODUTO ))
+
+			SA2->(DbSetOrder(1))
+			SA2->(MsSeek(xFilial("SA2") + SB1->B1_PROC + SB1->B1_LOJPROC ))
+
+			nPosSlProd := aScan(aSldProd,{|x| x[01] == SUB->UB_PRODUTO .and. x[02] == SUB->UB_LOCAL })
+			IF nPosSlProd == 0
+				SB2->(DbSetOrder(1))
+				IF SB2->(MsSeek(xFilial("SB2") + SUB->UB_PRODUTO + SUB->UB_LOCAL ))
+					aADD(aSldProd,{SUB->UB_PRODUTO,SUB->UB_LOCAL,SaldoSB2()})
+				else
+					aADD(aSldProd,{SUB->UB_PRODUTO,SUB->UB_LOCAL,0})
+				Endif
+				nPosSlProd := Len(aSldProd)
+			Endif
+
+			IF SUB->UB_XPRZENT > 0
+				cPrzEmb := cValtoChar(SUB->UB_XPRZENT) + ' dias'
+			elseIF aSldProd[nPosSlProd,03] >= SUB->UB_QUANT
+				cPrzEmb := "Imediata"
+			elseif aSldProd[nPosSlProd,03] > 0
+				cPrzEmb := cValtoChar(aSldProd[nPosSlProd,03]) + SUB->UB_UM + " Imediata"
+				cPrzEmb += CRLF
+				cPrzEmb += cValtoChar(SUB->UB_QUANT-aSldProd[nPosSlProd,03]) + SUB->UB_UM
+				IF (SA2->A2_CRVPZO + SB1->B1_PE) > 0
+					cPrzEmb += " em " + cValtoChar(SA2->A2_CRVPZO + SB1->B1_PE) + " dias"
+				else
+					cPrzEmb += " consultar"
+				Endif
+			Else
+				cPrzEmb += cValtoChar(SUB->UB_QUANT) + SUB->UB_UM
+				IF (SA2->A2_CRVPZO + SB1->B1_PE) > 0
+					cPrzEmb += " em " + cValtoChar(SA2->A2_CRVPZO + SB1->B1_PE) + " dias"
+				else
+					cPrzEmb := "Consultar"
+				Endif
+			Endif
+
+			nItem++
+
+			cMsgAnu1 := ""
+			cMsgAnu2 := ""
+			cMsgAnu3 := ""
+
+			If !Empty(SB1->B1_ORG_ANU)
+
+				If AllTrim(SB1->B1_ORG_ANU) $ ('AN 1|AN 1A|AN 1AS|AN 1P|AN 1S|AN 3')
+					cMsgAnu1 := "PRODUTO CONTROLADO PELA ANVISA (PORT. 344/98);"
+				Endif
+
+				If AllTrim(SB1->B1_ORG_ANU) == 'DPF'
+					cMsgAnu1 := "PRODUTO CONTROLADO PELA POLÍCIA FEDERAL;"
+				Endif
+
+				If AllTrim(SB1->B1_ORG_ANU) == 'MEX'
+					cMsgAnu1 := "PRODUTO CONTROLADO PELO EXÉRCITO;"
+				Endif
+
+			Endif
+
+			If !Empty(SB1->B1_CRVORG2)
+
+				If AllTrim(SB1->B1_CRVORG2) $ ('AN 1|AN 1A|AN 1AS|AN 1P|AN 1S|AN 3')
+					cMsgAnu2 := "PRODUTO CONTROLADO PELA ANVISA (PORT. 344/98);"
+				Endif
+
+				If AllTrim(SB1->B1_CRVORG2) == 'DPF'
+					cMsgAnu2 := "PRODUTO CONTROLADO PELA POLÍCIA FEDERAL;"
+				Endif
+
+				If AllTrim(SB1->B1_CRVORG2) == 'MEX'
+					cMsgAnu2 := "PRODUTO CONTROLADO PELO EXÉRCITO;"
+				Endif
+
+			Endif
+
+			If !Empty(SB1->B1_CRVORG3)
+
+				If AllTrim(SB1->B1_CRVORG3) $ ('AN 1|AN 1A|AN 1AS|AN 1P|AN 1S|AN 3')
+					cMsgAnu3 := "PRODUTO CONTROLADO PELA ANVISA (PORT. 344/98);"
+				Endif
+
+				If AllTrim(SB1->B1_CRVORG3) == 'DPF'
+					cMsgAnu3 := "PRODUTO CONTROLADO PELA POLÍCIA FEDERAL;"
+				Endif
+
+				If AllTrim(SB1->B1_CRVORG3) == 'MEX'
+					cMsgAnu3 := "PRODUTO CONTROLADO PELO EXÉRCITO;"
+				Endif
+
+			Endif
+
+
+			self:oData:appendData({;
+				"nomeEMP":		Alltrim(SM0->M0_NOMECOM),;
+				"linha1EMP":  	Alltrim(SM0->M0_ENDENT) + " " + Alltrim(SM0->M0_BAIRENT),;
+				"linha2EMP":  	Alltrim(SM0->M0_CIDENT) + "-"+SM0->M0_ESTENT + " - " + Transform(SM0->M0_CEPENT,"@R 99999-999"),;
+				"linha3EMP":   	"CNPJ: " + Alltrim(Transform(SM0->M0_CGC,"@R 99.999.999/9999-99")),;
+				"numOrc":		SUA->UA_NUM,;
+				"emisOrc":  	FWTimeStamp(5, SUA->UA_EMISSAO),;
+				"nomeCLI":  	Alltrim(aCli[01]),;
+				"linha1CLI":  	Alltrim(aCli[02]),;
+				"linha2CLI":  	Alltrim(aCli[03]),;
+				"linha3CLI":  	Alltrim(aCli[04]),;
+				"linha4CLI": 	Alltrim(aCli[05]),;
+				"nomeVINT":		Alltrim(aVend[01]),;
+				"emailVINT":	Alltrim(aVend[02]),;
+				"foneVINT": 	Alltrim(aVend[03]),;
+				"nomeVEXT": 	Alltrim(aVend[04]),;
+				"emailVEXT": 	Alltrim(aVend[05]),;
+				"foneVEXT":		Alltrim(aVend[06]),;
+				"przPGTO":		Alltrim(cPrzPgto),;
+				"tpFRETE": 		IIF(SUA->UA_TPFRETE=="F","FOB","CIF"),;
+				"valFRETE": 	nValFrete,;
+				"vldORC":	 	FWTimeStamp(5, SUA->UA_XDTVLD),;
+				"itITEM": 		Alltrim(SUB->UB_ITEM),;
+				"itCOD":		Alltrim(Upper(SUB->UB_PRODUTO)),;
+				"itDESC":		Alltrim(Upper(IIF(Empty(SUB->UB_XDESCOM),SUB->UB_XDESCRI,SUB->UB_XDESCOM))),;
+				"itNCM": 		Alltrim(Transform(SB1->B1_POSIPI,"@RZ 9999.99.99")),;
+				"itPEMB": 		Alltrim(cPrzEmb),;
+				"itOBS":		Alltrim(SUB->UB_COBSBAS),;
+				"itQTD": 		SUB->UB_QUANT,;
+				"itUM": 		SUB->UB_UM,;
+				"itPUOLD": 		IIF(SUB->UB_CPRCBAS>SUB->UB_VRUNIT,Moeda2Simb(SUA->UA_MOEDA) + ' ' + Alltrim(Transform(SUB->UB_CPRCBAS,"@e 999,999,999.99")),''),;
+				"itPUNIT": 		Moeda2Simb(SUA->UA_MOEDA) + ' ' + Alltrim(Transform(SUB->UB_VRUNIT,"@e 999,999,999.99")),;
+				"itTOT": 		SUB->UB_VLRITEM * (1+(SUB->UB_XPIPI/100)),;
+				"itIMPA":		SUB->UB_XPICM,;
+				"itPIPI":		SUB->UB_XPIPI,;
+				"itCAS":		Alltrim(SB1->B1_CRVCAS),;
+				"itMarca":		AllTrim(SB1->B1_FABRIC),;
+				"itOBS1":		Alltrim(cMsgAnu1),;
+				"itOBS2":		Alltrim(cMsgAnu2),;
+				"itOBS3":		Alltrim(cMsgAnu3),;
+				"ObsPed":		"",;
+				"nomeMoeda":	Moeda2Simb(SUA->UA_MOEDA),;
+				"fatMin":		'500,00';
+				})
+
+			aSldProd[nPosSlProd,03] -= SUB->UB_QUANT
+
+			SUB->(DbSkip())
+		End
+	else
+		SCJ->(DbSetOrder(1))
+		SCJ->(MsSeek(cFilORC + cNumero ))
+
+		nMoeda	:= SCJ->CJ_MOEDA
+		lProspect := .F.
+		cTipoCli := SCJ->CJ_TIPOCLI
+
+		SA1->(DbSetOrder(1))
+		SA1->(MsSeek(xFilial("SA1")+SCJ->(CJ_CLIENTE+CJ_LOJA) ))
+
+		aADD(aCli,Alltrim(SA1->A1_NOME) + " ("+Alltrim(SA1->A1_COD) + "/"+SA1->A1_LOJA+")")
+		aADD(aCli,Alltrim(SA1->A1_END))
+		aADD(aCli,Alltrim(SA1->A1_MUN) + "-"+SA1->A1_EST + " - CEP: " + Transform(SA1->A1_CEP,"@R 99999-999"))
+		aADD(aCli,FmtDocCli(SA1->A1_CGC, .T., SA1->A1_INSCR))
+		aADD(aCli,"+"+Alltrim(IIF(Empty(SA1->A1_DDI),"55",SA1->A1_DDI))+" "+Right(Alltrim(SA1->A1_DDD),2)+" "+Alltrim(SA1->A1_TEL) +" - "+  IIF(SA1->A1_CONTRIB=="1","CONTRIBUINTE DE ICMS","NÃO CONTRIBUINTE DE ICMS"))
+
+		SA3->(DbSetOrder(1))
+		IF SA3->(MsSeek(xFilial("SA3") + SA1->A1_VEND ))
+			aADD(aVend,Alltrim(Upper(SA3->A3_NOME)))
+			aADD(aVend,Alltrim(Lower(SA3->A3_EMAIL)))
+			aADD(aVend,"+55 " + Right(Alltrim(SA3->A3_DDDTEL),2) +" "+Alltrim(SA3->A3_TEL))
+		else
+			aADD(aVend,"")
+			aADD(aVend,"")
+			aADD(aVend,"")
+		endif
+
+		SA3->(DbSetOrder(1))
+		IF SA3->(MsSeek(xFilial("SA3") + SA1->A1_CRVVEN2 ))
+			aADD(aVend,Alltrim(Upper(SA3->A3_NOME)))
+			aADD(aVend,Alltrim(Lower(SA3->A3_EMAIL)))
+			aADD(aVend,"+55 " + Right(Alltrim(SA3->A3_DDDTEL),2) +" "+Alltrim(SA3->A3_TEL))
+		else
+			aADD(aVend,"")
+			aADD(aVend,"")
+			aADD(aVend,"")
+		endif
+
+		SE4->(DbSetOrder(1))
+		SE4->(MsSeek(xFilial("SE4") + SCJ->CJ_CONDPAG ))
+		cPrzPgto := SE4->E4_DESCRI
+
+		MaFisSave()
+		MaFisEnd()
+		MaFisIni(SCJ->CJ_CLIENTE,;
+			SCJ->CJ_LOJA,;
+			"C",;
+			"N",;
+			cTipoCli,;
+			Nil,;
+			Nil,;
+			Nil,;
+			Nil,;
+			"MATA461",;
+			Nil,;
+			Nil,;
+			"")
+
+		//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+		//³Indica os valores do cabecalho               ³
+		//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+		MaFisAlt("NF_FRETE",SCJ->CJ_FRETE)
+		MaFisAlt("NF_SEGURO",SCJ->CJ_SEGURO)
+		MaFisAlt("NF_AUTONOMO",SCJ->CJ_FRETAUT)
+		MaFisAlt("NF_DESPESA",SCJ->CJ_DESPESA)
+
+		nValFrete := SCJ->CJ_FRETE
+
+		nItem := 0
+
+		SCK->(DbSetOrder(1))
+		SCK->(MsSeek(xFilial("SCK") + SCJ->CJ_NUM ))
+		While !SCK->(Eof()) .and. SCK->(CK_FILIAL+CK_NUM) == xFilial("SCK") + SCJ->CJ_NUM
+
+			cPrzEmb := ""
+			nAliqIpi:= 0
+			nPerIcm := 0
+
+			SB1->(DbSetOrder(1))
+			SB1->(MsSeek(xFilial("SB1") + SCK->CK_PRODUTO ))
+
+			SA2->(DbSetOrder(1))
+			SA2->(MsSeek(xFilial("SA2") + SB1->B1_PROC + SB1->B1_LOJPROC ))
+
+			nPosSlProd := aScan(aSldProd,{|x| x[01] == SCK->CK_PRODUTO .and. x[02] == SCK->CK_LOCAL })
+			IF nPosSlProd == 0
+				SB2->(DbSetOrder(1))
+				IF SB2->(MsSeek(xFilial("SB2") + SCK->CK_PRODUTO + SCK->CK_LOCAL ))
+					aADD(aSldProd,{SCK->CK_PRODUTO,SCK->CK_LOCAL,SaldoSB2()})
+				else
+					aADD(aSldProd,{SCK->CK_PRODUTO,SCK->CK_LOCAL,0})
+				Endif
+				nPosSlProd := Len(aSldProd)
+			Endif
+
+			IF SCK->(FieldPos("CK_XPRZENT")) > 0 .and. SCK->CK_XPRZENT > 0
+				cPrzEmb := cValtoChar(SCK->CK_XPRZENT) + ' dias'
+			elseIF aSldProd[nPosSlProd,03] >= SCK->CK_QTDVEN
+				cPrzEmb := "Imediata"
+			elseif aSldProd[nPosSlProd,03] > 0
+				cPrzEmb := cValtoChar(aSldProd[nPosSlProd,03]) + SCK->CK_UM + " Imediata"
+				cPrzEmb += CRLF
+				cPrzEmb += cValtoChar(SCK->CK_QTDVEN-aSldProd[nPosSlProd,03]) + SCK->CK_UM
+				IF (SA2->A2_CRVPZO + SB1->B1_PE) > 0
+					cPrzEmb += " em " + cValtoChar(SA2->A2_CRVPZO + SB1->B1_PE) + " dias"
+				else
+					cPrzEmb += " consultar"
+				Endif
+			Else
+				cPrzEmb += cValtoChar(SCK->CK_QTDVEN) + SCK->CK_UM
+				IF (SA2->A2_CRVPZO + SB1->B1_PE) > 0
+					cPrzEmb += " em " + cValtoChar(SA2->A2_CRVPZO + SB1->B1_PE) + " dias"
+				else
+					cPrzEmb := "Consultar"
+				Endif
+			Endif
+
+			nItem++
+
+			cMsgAnu1 := ""
+			cMsgAnu2 := ""
+			cMsgAnu3 := ""
+
+			If !Empty(SB1->B1_ORG_ANU)
+
+				If AllTrim(SB1->B1_ORG_ANU) $ ('AN 1|AN 1A|AN 1AS|AN 1P|AN 1S|AN 3')
+					cMsgAnu1 := "PRODUTO CONTROLADO PELA ANVISA (PORT. 344/98);"
+				Endif
+
+				If AllTrim(SB1->B1_ORG_ANU) == 'DPF'
+					cMsgAnu1 := "PRODUTO CONTROLADO PELA POLÍCIA FEDERAL;"
+				Endif
+
+				If AllTrim(SB1->B1_ORG_ANU) == 'MEX'
+					cMsgAnu1 := "PRODUTO CONTROLADO PELO EXÉRCITO;"
+				Endif
+
+			Endif
+
+			If !Empty(SB1->B1_CRVORG2)
+
+				If AllTrim(SB1->B1_CRVORG2) $ ('AN 1|AN 1A|AN 1AS|AN 1P|AN 1S|AN 3')
+					cMsgAnu2 := "PRODUTO CONTROLADO PELA ANVISA (PORT. 344/98);"
+				Endif
+
+				If AllTrim(SB1->B1_CRVORG2) == 'DPF'
+					cMsgAnu2 := "PRODUTO CONTROLADO PELA POLÍCIA FEDERAL;"
+				Endif
+
+				If AllTrim(SB1->B1_CRVORG2) == 'MEX'
+					cMsgAnu2 := "PRODUTO CONTROLADO PELO EXÉRCITO;"
+				Endif
+
+			Endif
+
+			If !Empty(SB1->B1_CRVORG3)
+
+				If AllTrim(SB1->B1_CRVORG3) $ ('AN 1|AN 1A|AN 1AS|AN 1P|AN 1S|AN 3')
+					cMsgAnu3 := "PRODUTO CONTROLADO PELA ANVISA (PORT. 344/98);"
+				Endif
+
+				If AllTrim(SB1->B1_CRVORG3) == 'DPF'
+					cMsgAnu3 := "PRODUTO CONTROLADO PELA POLÍCIA FEDERAL;"
+				Endif
+
+				If AllTrim(SB1->B1_CRVORG3) == 'MEX'
+					cMsgAnu3 := "PRODUTO CONTROLADO PELO EXÉRCITO;"
+				Endif
+
+			Endif
+
+			MaFisAdd(   SCK->CK_PRODUTO,;
+						SCK->CK_TES,;
+						SCK->CK_QTDVEN,;
+						SCK->CK_PRCVEN,;
+						SCK->CK_VALDESC,;
+						"",;
+						"",;
+						0,;
+						0,;
+						0,;
+						0,;
+						0,;
+						SCK->CK_VALOR,;
+						0,;
+						0,;
+						0)
+
+			nAliqIpi := MaFisRet(nItem,"IT_ALIQIPI" )
+			nPerIcm := MaFisRet(nItem,"IT_ALIQICM" )
+
+			self:oData:appendData({;
+				"nomeEMP":		Alltrim(SM0->M0_NOMECOM),;
+				"linha1EMP":  	Alltrim(SM0->M0_ENDENT) + " " + Alltrim(SM0->M0_BAIRENT),;
+				"linha2EMP":  	Alltrim(SM0->M0_CIDENT) + "-"+SM0->M0_ESTENT + " - " + Transform(SM0->M0_CEPENT,"@R 99999-999"),;
+				"linha3EMP":   	"CNPJ: " + Alltrim(Transform(SM0->M0_CGC,"@R 99.999.999/9999-99")),;
+				"numOrc":		SCJ->CJ_NUM,;
+				"emisOrc":  	FWTimeStamp(5, SCJ->CJ_EMISSAO),;
+				"nomeCLI":  	Alltrim(aCli[01]),;
+				"linha1CLI":  	Alltrim(aCli[02]),;
+				"linha2CLI":  	Alltrim(aCli[03]),;
+				"linha3CLI":  	Alltrim(aCli[04]),;
+				"linha4CLI": 	Alltrim(aCli[05]),;
+				"nomeVINT":		Alltrim(aVend[01]),;
+				"emailVINT":	Alltrim(aVend[02]),;
+				"foneVINT": 	Alltrim(aVend[03]),;
+				"nomeVEXT": 	Alltrim(aVend[04]),;
+				"emailVEXT": 	Alltrim(aVend[05]),;
+				"foneVEXT":		Alltrim(aVend[06]),;
+				"przPGTO":		Alltrim(cPrzPgto),;
+				"tpFRETE": 		IIF(SCJ->CJ_TPFRETE=="F","FOB","CIF"),;
+				"valFRETE": 	nValFrete,;
+				"vldORC":	 	FWTimeStamp(5, SCJ->CJ_VALIDA),;
+				"itITEM": 		Alltrim(SCK->CK_ITEM),;
+				"itCOD":		Alltrim(Upper(SCK->CK_PRODUTO)),;
+				"itDESC":		Alltrim(Upper(IIF(SCK->(FieldPos("CK_XDESCOM")) > 0 .and. !Empty(SCK->CK_XDESCOM),SCK->CK_XDESCOM,SCK->CK_DESCRI))),;
+				"itNCM": 		Alltrim(Transform(SB1->B1_POSIPI,"@RZ 9999.99.99")),;
+				"itPEMB": 		Alltrim(cPrzEmb),;
+				"itOBS":		Alltrim(SCK->CK_XOBSBAS),;
+				"itQTD": 		SCK->CK_QTDVEN,;
+				"itUM": 		SCK->CK_UM,;
+				"itPUOLD": 		IIF(SCK->CK_XPRCBAS>SCK->CK_PRCVEN,Moeda2Simb(SCJ->CJ_MOEDA) + ' ' + Alltrim(Transform(SCK->CK_XPRCBAS,"@e 999,999,999.99")),''),;
+				"itPUNIT": 		Moeda2Simb(SCJ->CJ_MOEDA) + ' ' + Alltrim(Transform(SCK->CK_PRCVEN,"@e 999,999,999.99")),;
+				"itTOT": 		SCK->CK_VALOR * (1+(nAliqIpi/100)),;
+				"itIMPA":		nPerIcm,;
+				"itPIPI":		nAliqIpi,;
+				"itCAS":		Alltrim(SB1->B1_CRVCAS),;
+				"itMarca":		AllTrim(SB1->B1_FABRIC),;
+				"itOBS1":		Alltrim(cMsgAnu1),;
+				"itOBS2":		Alltrim(cMsgAnu2),;
+				"itOBS3":		Alltrim(cMsgAnu3),;
+				"ObsPed":		Alltrim(SCJ->CJ_XOBSLIC),;
+				"nomeMoeda":	Moeda2Simb(SCJ->CJ_MOEDA),;
+				"fatMin":		Alltrim(Transform(SCJ->CJ_CRVFATM,"@e 999,999,999.99"));
+				})
+
+			aSldProd[nPosSlProd,03] -= SCK->CK_QTDVEN
+
+			SCK->(DbSkip())
+		End
+		MaFisEnd()
+		MaFisRestore()
+	endif
+
+
+
+Return self:oData
+
+//-------------------------------------------------------------------
+/*{Protheus.doc} getSchema
+Retorna a estrutura dos campos
+ 
+@return object: self:oSchema
+ 
+@author Vanessa Ruama
+@since 02/03/2023
+@version 1.0
+*/
+//-------------------------------------------------------------------   
+method getSchema() as object class orcamentovendaTReportsBusinessObject
+
+	////self:addProperty(/*cID*/, /*cDescription*/, /*cType*/, /*cDisplayName*/, /*cRealName*/, /*cComboValues*/, /*lIsRequirde*/, /*cRaneField*/, /*lCanFilter*/)
+	self:addProperty("nomeEMP",		"nomeEMP",         		"string", 	"Nome Empresa", 	"nomeEMP")
+	self:addProperty("linha1EMP",  	"linha1EMP",    		"string", 	"Linha1 Empresa",   "linha1EMP")
+	self:addProperty("linha2EMP",  	"linha2EMP",    		"string", 	"Linha2 Empresa",   "linha2EMP")
+	self:addProperty("linha3EMP",   "linha3EMP",   			"string", 	"Linha3 Empresa",   "linha3EMP")
+	self:addProperty("numOrc", 		"numOrc",   			"string", 	"Numero Orçamento",	"numOrc")
+	self:addProperty("emisOrc",    	"emisOrc",   			"date", 	"Emissão Orçamento","emisOrc")
+	self:addProperty("nomeCLI",   	"nomeCLI",        		"string", 	"Nome Cliente",		"nomeCLI")
+	self:addProperty("linha1CLI",  	"linha1CLI",         	"string", 	"Linha1 Cliente", 	"linha1CLI")
+	self:addProperty("linha2CLI",  	"linha2CLI",  			"string", 	"Linha2 Cliente", 	"linha2CLI")
+	self:addProperty("linha3CLI",  	"linha3CLI",      		"string", 	"Linha3 Cliente", 	"linha3CLI")
+	self:addProperty("linha4CLI",  	"linha4CLI",  			"string", 	"Linha4 Cliente",   "linha4CLI")
+	self:addProperty("nomeVINT", 	"nomeVINT",				"string", 	"Nome Vend Int",	"nomeVINT")
+	self:addProperty("emailVINT", 	"emailVINT",			"string", 	"Email Vend Int",	"emailVINT")
+	self:addProperty("foneVINT", 	"foneVINT",  			"string", 	"Fone Vend Int",	"foneVINT")
+	self:addProperty("nomeVEXT", 	"nomeVEXT",				"string", 	"Nome Vend EXT",	"nomeVEXT")
+	self:addProperty("emailVEXT", 	"emailVEXT",			"string", 	"Email Vend EXT",	"emailVEXT")
+	self:addProperty("foneVEXT", 	"foneVEXT",  			"string", 	"Fone Vend EXT",	"foneVEXT")
+	self:addProperty("przPGTO", 	"przPGTO",				"string", 	"Prazo Pgto",		"przPGTO")
+	self:addProperty("tpFRETE", 	"tpFRETE",				"string",  	"Tipo Frete", 		"tpFRETE")
+	self:addProperty("valFRETE", 	"valFRETE",				"number",  	"Valor Frete", 		"valFRETE")
+	self:addProperty("vldORC", 		"vldORC",				"date", 	"Validade Orçamento",	"vldORC")
+	self:addProperty("itITEM", 		"itITEM",				"string", 	"Item",				"itITEM")
+	self:addProperty("itCOD", 		"itCOD",				"string", 	"Codigo Produto",	"itCOD")
+	self:addProperty("itDESC",	 	"itDESC",				"string", 	"Descrição Produto","itDESC")
+	self:addProperty("itNCM", 		"itNCM",				"string", 	"NCM",  			"itNCM")
+	self:addProperty("itPEMB", 		"itPEMB",				"string",  	"Prazo Embarque",  	"itPEMB")
+	self:addProperty("itOBS", 		"itOBS",				"string", 	"Obs",  			"itOBS")
+	self:addProperty("itQTD", 		"itQTD",				"number", 	"Quant.",  			"itQTD")
+	self:addProperty("itUM", 		"itUM",					"string", 	"UM",  				"itUM")
+	self:addProperty("itPUOLD", 	"itPUOLD",  			"string", 	"Preço Velho",     	"itPUOLD")
+	self:addProperty("itPUNIT", 	"itPUNIT",				"string", 	"Preço Unitário",   "itPUNIT")
+	self:addProperty("itTOT", 		"itTOT",				"number", 	"Total Item",     	"itTOT")
+	self:addProperty("itIMPA", 		"itIMPA",				"string", 	"Imposto A",     	"itIMPA")
+	self:addProperty("itPIPI", 		"itPIPI",				"string", 	"Perc. IPI",     	"itPIPI")
+	self:addProperty("itCAS", 		"itCAS",				"string", 	"CAS",     			"itCAS")
+	self:addProperty("itMarca", 	"itMarca",				"string", 	"Marca",    		"itMarca")
+	self:addProperty("itObs1", 		"itObs1",				"string", 	"Obs1",    			"itObs1")
+	self:addProperty("itObs2", 		"itObs2",				"string", 	"Obs2",    			"itObs2")
+	self:addProperty("itObs3", 		"itObs3",				"string", 	"Obs3",    			"itObs3")
+	self:addProperty("ObsPed", 		"ObsPed",				"string", 	"Obs Pedido", 		"ObsPed")
+	self:addProperty("nomeMoeda", 	"nomeMoeda",			"string", 	"Nome Moeda", 		"nomeMoeda")
+	self:addProperty("fatMin", 		"fatMin",				"string", 	"Fat. Minimo", 		"fatMin")
+
+	self:addParameter("Origem"  , "Origem", "string", .F.)
+	self:addParameter("Numero"  , "Número", "string", .F.)
+	self:addParameter("Filial"  , "Filial", "string", .F.)
+
+	self:setCustomURL("Filial","/api/controladoria/smartview/v1/options/getBranches",2)
+
+return self:oSchema
+
+static Function Moeda2Simb(nMoeda)
+Local cDescri := GetMV("MV_SIMB"+Alltrim(Str(nMoeda)))
+Return( cDescri )
+
+/*/{Protheus.doc} FmtDocCli
+    Formata o documento do cliente/prospect para o cabeçalho do orçamento:
+    CPF (11 dígitos) com máscara de pessoa física e sem IE;
+    demais casos com máscara de CNPJ e, opcionalmente, a IE.
+@type  Static Function
+@author Fernando
+@since 10/12/2026
+@param cCgc, character, CPF/CNPJ (A1_CGC / US_CGC)
+@param lShowIE, logical, indica se imprime a IE quando for CNPJ
+@param cInscr, character, inscrição estadual
+@return character, texto formatado
+/*/
+static function FmtDocCli(cCgc as character, lShowIE as logical, cInscr as character) as character
+	local cDoc := AllTrim(cCgc) as character
+	local cRet := "" as character
+
+	If Len(cDoc) == 11
+		cRet := "CPF: " + Transform(cDoc, "@R 999.999.999-99")
+	Else
+		cRet := "CNPJ: " + AllTrim(Transform(cDoc, "@R 99.999.999/9999-99"))
+		If lShowIE
+			cRet += " - IE: " + AllTrim(cInscr)
+		EndIf
+	EndIf
+
+return cRet
